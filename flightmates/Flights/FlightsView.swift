@@ -7,6 +7,9 @@ struct FlightsView: View {
     @Environment(FlightStore.self) private var store
     @Environment(Session.self) private var session
     @State private var addingFlight = false
+    @State private var opened: OpenedFlight?
+
+    private struct OpenedFlight: Identifiable { let id: UUID }
 
     var body: some View {
         ScrollView {
@@ -28,12 +31,18 @@ struct FlightsView: View {
                         }
                     } else {
                         section("Upcoming", note: "Times are local") {
-                            ForEach(upcoming) { FlightRow(tracked: $0) }
+                            ForEach(upcoming) { t in
+                                Button { opened = OpenedFlight(id: t.id) } label: { FlightRow(tracked: t) }
+                                    .buttonStyle(.plain)
+                            }
                         }
                     }
                     if !store.past.isEmpty {
                         section("Past", note: count(store.past.count)) {
-                            ForEach(store.past.prefix(10)) { FlightRow(tracked: $0, past: true) }
+                            ForEach(store.past.prefix(10)) { t in
+                                Button { opened = OpenedFlight(id: t.id) } label: { FlightRow(tracked: t, past: true) }
+                                    .buttonStyle(.plain)
+                            }
                         }
                     }
                     if let message = store.errorMessage {
@@ -57,6 +66,7 @@ struct FlightsView: View {
         }
         .overlay(alignment: .bottom) { trackButton }
         .sheet(isPresented: $addingFlight) { AddFlightView() }
+        .fullScreenCover(item: $opened) { LiveFlightView(trackedID: $0.id) }
     }
 
     private var heroFlight: TrackedFlight? { store.liveFlight ?? store.upcoming.first }
@@ -69,9 +79,11 @@ struct FlightsView: View {
         VStack(alignment: .leading, spacing: 22) {
             header
             if let live = store.liveFlight {
-                HeroFlight(tracked: live, live: true)
+                Button { opened = OpenedFlight(id: live.id) } label: { HeroFlight(tracked: live, live: true) }
+                    .buttonStyle(.plain)
             } else if let next = store.upcoming.first {
-                HeroFlight(tracked: next, live: false)
+                Button { opened = OpenedFlight(id: next.id) } label: { HeroFlight(tracked: next, live: false) }
+                    .buttonStyle(.plain)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("No flights yet").font(.barlow(30)).textCase(.uppercase)
@@ -296,6 +308,7 @@ private struct FlightRow: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(height: 60)
+        .contentShape(Rectangle())
         .opacity(past ? 0.7 : 1)
     }
 

@@ -125,6 +125,16 @@ final class FlightStore {
         await refresh()
     }
 
+    /// The flight's track, oldest first (RLS lets owners and friends read active flights).
+    func positions(for flightID: UUID) async throws -> [FlightPosition] {
+        try await client.from("flight_positions")
+            .select(FlightPosition.select)
+            .eq("flight_id", value: flightID)
+            .order("recorded_at", ascending: true)
+            .limit(2000)
+            .execute().value
+    }
+
     private func isRecent(_ date: Date?) -> Bool {
         guard let date else { return false }
         return Date.now.timeIntervalSince(date) < 2 * 3600
