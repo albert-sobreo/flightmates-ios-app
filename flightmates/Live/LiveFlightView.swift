@@ -341,8 +341,8 @@ private struct LiveState {
 
     var progress: Double {
         switch flight.stage {
-        case .landed: 1
-        case .scheduled, .taxiOut, .cancelled: 0
+        case .landed: return 1
+        case .scheduled, .taxiOut, .cancelled: return 0
         default:
             if let p = last { return GreatCircle.fraction(of: p.coordinate, from: flight.origin.coordinate, to: flight.dest.coordinate) }
             return flight.progress(at: now)
