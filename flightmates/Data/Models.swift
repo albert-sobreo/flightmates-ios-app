@@ -136,11 +136,80 @@ struct FriendFlight: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-extension Date {
-    /// "08:40" in an airport's own time zone (the design shows both ends in local time).
-    func clock(in tz: TimeZone) -> String {
-        var style = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
-        style.timeZone = tz
-        return formatted(style)
+extension Flight {
+    /// "PR 425" (airline code, space, number), as the design writes flight numbers.
+    var displayNumber: String { spacedFlightNumber(flightNumber) }
+
+    /// Share of the flight flown, 0...1, from takeoff (or departure) to the best arrival time.
+    func progress(at now: Date = .now) -> Double {
+        guard let start = actualTakeoff ?? departure, let end = arrival, end > start else { return 0 }
+        return min(max(now.timeIntervalSince(start) / end.timeIntervalSince(start), 0), 1)
     }
+
+    /// Arrival delay in minutes against schedule (positive = late).
+    var arrivalDelayMinutes: Int? {
+        guard let s = schedArr, let e = estArr else { return nil }
+        return Int((e.timeIntervalSince(s) / 60).rounded())
+    }
+
+    /// "12 min late", "On time", "8 min early".
+    static func delayText(_ minutes: Int?) -> String? {
+        guard let m = minutes else { return nil }
+        if abs(m) < 5 { return "On time" }
+        return m > 0 ? "\(m) min late" : "\(-m) min early"
+    }
+
+    /// "Manila T3" for an end of the flight.
+    func place(_ end: Airport, terminal: String?) -> String {
+        [end.city, terminal.map { "T\($0)" }].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+extension Airport {
+    /// Short zone name the design shows next to times ("PHT", "JST").
+    var zoneAbbreviation: String {
+        Self.zoneNames[tz] ?? timeZone.abbreviation() ?? ""
+    }
+
+    private static let zoneNames: [String: String] = [
+        "Asia/Manila": "PHT", "Asia/Tokyo": "JST", "Asia/Seoul": "KST", "Asia/Singapore": "SGT",
+        "Asia/Hong_Kong": "HKT", "Asia/Macau": "CST", "Asia/Taipei": "CST", "Asia/Shanghai": "CST",
+        "Asia/Bangkok": "ICT", "Asia/Ho_Chi_Minh": "ICT", "Asia/Kuala_Lumpur": "MYT",
+        "Asia/Kuching": "MYT", "Asia/Jakarta": "WIB", "Asia/Makassar": "WITA", "Asia/Dubai": "GST",
+        "Asia/Kolkata": "IST", "Pacific/Guam": "ChST",
+    ]
+}
+
+extension Date {
+    /// "08:40" (24-hour) in an airport's own time zone; the design shows both ends in local time.
+    func clock(in tz: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        f.timeZone = tz
+        return f.string(from: self)
+    }
+
+    /// "Sat, Dec 6" in a given zone.
+    func dayLabel(in tz: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE, MMM d"
+        f.timeZone = tz
+        return f.string(from: self)
+    }
+}
+
+/// "PR425" -> "PR 425", "5J5039" -> "5J 5039" (two-character airline code, then the number).
+func spacedFlightNumber(_ n: String) -> String {
+    guard n.count > 2, !n.contains(" ") else { return n }
+    return "\(n.prefix(2)) \(n.dropFirst(2))"
+}
+
+/// "1h 28m", "22m", "3d 4h".
+func durationText(_ seconds: TimeInterval) -> String {
+    let m = max(Int(seconds / 60), 0)
+    if m >= 48 * 60 { return "\(m / 1440)d \((m % 1440) / 60)h" }
+    if m >= 60 { return String(format: "%dh %02dm", m / 60, m % 60) }
+    return "\(m)m"
 }

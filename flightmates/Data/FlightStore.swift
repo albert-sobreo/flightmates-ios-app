@@ -95,9 +95,12 @@ final class FlightStore {
     }
 
     /// Adds a flight through the `track-flight` Edge Function (FlightAware lookup on the server).
-    func track(_ request: TrackRequest) async throws {
+    /// Returns the new tracked flight's id.
+    @discardableResult
+    func track(_ request: TrackRequest) async throws -> UUID? {
+        let response: TrackResponse
         do {
-            let _: TrackResponse = try await client.functions.invoke(
+            response = try await client.functions.invoke(
                 "track-flight",
                 options: FunctionInvokeOptions(body: request)
             )
@@ -108,6 +111,17 @@ final class FlightStore {
             if code == 404, body?.needs_manual == true { throw TrackError.needsManual(message) }
             throw TrackError.server(message)
         }
+        await refresh()
+        return response.tracked_flight_id
+    }
+
+    /// Seat and booking reference: private columns only the owner can read.
+    func savePrivate(id: UUID, seat: String?, bookingRef: String?) async throws {
+        struct Patch: Encodable { let seat: String?; let booking_ref: String? }
+        try await client.from("tracked_flights")
+            .update(Patch(seat: seat, booking_ref: bookingRef))
+            .eq("id", value: id)
+            .execute()
         await refresh()
     }
 
