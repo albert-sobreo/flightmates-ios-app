@@ -213,3 +213,29 @@ func durationText(_ seconds: TimeInterval) -> String {
     if m >= 60 { return String(format: "%dh %02dm", m / 60, m % 60) }
     return "\(m)m"
 }
+
+/// A row of `flight_positions`: observed from FlightAware, or predicted during coverage gaps.
+struct FlightPosition: Codable, Identifiable, Hashable, Sendable {
+    let id: Int64
+    let recordedAt: Date
+    let lat: Double
+    let lon: Double
+    let altitudeFt: Int?
+    let groundSpeedKt: Int?
+    let trackDeg: Int?
+    let verticalSpeedFpm: Int?
+    let source: String
+
+    var isPredicted: Bool { source == "predicted" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, lat, lon, source
+        case recordedAt = "recorded_at"
+        case altitudeFt = "altitude_ft"
+        case groundSpeedKt = "ground_speed_kt"
+        case trackDeg = "track_deg"
+        case verticalSpeedFpm = "vertical_speed_fpm"
+    }
+
+    static let select = "id, recorded_at, lat, lon, altitude_ft, ground_speed_kt, track_deg, vertical_speed_fpm, source"
+}
