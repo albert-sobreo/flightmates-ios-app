@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import Supabase
 
-/// Tracks whether someone is signed in. Email one-time codes for now; Sign in with Apple
-/// comes once there is an Apple Developer account.
+/// Tracks whether someone is signed in. Email and password for now (no emails sent);
+/// Sign in with Apple comes once there is an Apple Developer account.
 @Observable
 final class Session {
     enum State { case loading, signedOut, signedIn(User) }
@@ -21,12 +21,13 @@ final class Session {
         }
     }
 
-    func sendCode(to email: String) async throws {
-        try await auth.signInWithOTP(email: email, shouldCreateUser: true)
+    func signIn(email: String, password: String) async throws {
+        _ = try await auth.signIn(email: email, password: password)
     }
 
-    func verify(email: String, code: String) async throws {
-        try await auth.verifyOTP(email: email, token: code, type: .email)
+    /// With "Confirm email" off in Supabase, sign-up returns a session straight away.
+    func signUp(email: String, password: String) async throws {
+        _ = try await auth.signUp(email: email, password: password)
     }
 
     func signOut() async {
