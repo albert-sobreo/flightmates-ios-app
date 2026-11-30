@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Welcome + sign in with an emailed 6-digit code. Styled after Onboarding · 1 Welcome.
+/// Welcome + sign in or create an account with email and password. Styled after Onboarding · 1 Welcome.
 struct SignInView: View {
     @Environment(Session.self) private var session
 
     @State private var email = ""
-    @State private var code = ""
-    @State private var codeSent = false
+    @State private var password = ""
+    @State private var creating = false
     @State private var working = false
     @State private var error: String?
 
@@ -24,19 +24,15 @@ struct SignInView: View {
                 Text("Live positions, local times at both ends, and a ping when someone takes off or lands.")
                     .font(.outfit(15)).foregroundStyle(Color(hex: 0xCFC4D1))
 
-                if codeSent {
-                    field("6-digit code", text: $code, keyboard: .numberPad, content: .oneTimeCode)
-                    Button(working ? "Checking…" : "Sign in") { Task { await verify() } }
-                        .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
-                        .disabled(code.count < 6 || working)
-                    Button("Use a different email") { codeSent = false; code = "" }
-                        .font(.outfit(14, .medium)).frame(maxWidth: .infinity, minHeight: 44)
-                } else {
-                    field("you@example.com", text: $email, keyboard: .emailAddress, content: .emailAddress)
-                    Button(working ? "Sending…" : "Email me a code") { Task { await send() } }
-                        .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
-                        .disabled(!email.contains("@") || working)
+                field("you@example.com", text: $email, keyboard: .emailAddress, content: .emailAddress)
+                secureField(creating ? "Choose a password (8+ characters)" : "Password")
+                Button(primaryTitle) { Task { await submit() } }
+                    .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
+                    .disabled(!email.contains("@") || password.count < (creating ? 8 : 1) || working)
+                Button(creating ? "I already have an account" : "New here? Create an account") {
+                    creating.toggle(); error = nil
                 }
+                .font(.outfit(14, .medium)).frame(maxWidth: .infinity, minHeight: 44)
                 if let error {
                     Text(error).font(.outfit(13)).foregroundStyle(Palette.accent)
                 }
@@ -70,20 +66,39 @@ struct SignInView: View {
             .background(Color.white.opacity(0.12), in: Capsule())
     }
 
-    private func send() async {
-        working = true; defer { working = false }
-        do {
-            try await session.sendCode(to: email.trimmingCharacters(in: .whitespaces))
-            codeSent = true; error = nil
-        } catch { self.error = error.localizedDescription }
+    private var primaryTitle: String {
+        switch (creating, working) {
+        case (true, true): "Creating…"
+        case (true, false): "Create account"
+        case (false, true): "Signing in…"
+        case (false, false): "Sign in"
+        }
     }
 
-    private func verify() async {
+    private func secureField(_ placeholder: String) -> some View {
+        SecureField(placeholder, text: $password)
+            .font(.outfit(17))
+            .textContentType(creating ? .newPassword : .password)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 54)
+            .background(Color.white.opacity(0.12), in: Capsule())
+    }
+
+    private func submit() async {
         working = true; defer { working = false }
+        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
         do {
-            try await session.verify(email: email.trimmingCharacters(in: .whitespaces), code: code)
+            if creating {
+                try await session.signUp(email: e, password: password)
+            } else {
+                try await session.signIn(email: e, password: password)
+            }
             error = nil
-        } catch { self.error = "That code didn't work. Check the latest email and try again." }
+        } catch {
+            self.error = creating
+                ? error.localizedDescription
+                : "That email and password don't match. New here? Create an account below."
+        }
     }
 }
 
