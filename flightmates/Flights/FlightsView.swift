@@ -40,7 +40,14 @@ struct FlightsView: View {
         .background(Palette.bg)
         .ignoresSafeArea(.container, edges: .top)
         .refreshable { await store.refresh() }
-        .task { await store.refresh() }
+        .task {
+            // Refresh now, then every minute while the screen is up, so stages and times move
+            // without a pull to refresh (the server syncs live flights every few minutes).
+            while !Task.isCancelled {
+                await store.refresh()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .overlay(alignment: .bottom) {
             Button("Track flight") { addingFlight = true }
                 .buttonStyle(PillButtonStyle())

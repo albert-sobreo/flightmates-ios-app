@@ -18,7 +18,9 @@ final class FlightStore {
     }
 
     var upcoming: [TrackedFlight] {
-        mine.filter { $0.flight.stage == .scheduled && ($0.flight.departure ?? .distantPast) > .now.addingTimeInterval(-3600) }
+        // Keep scheduled flights for 12 h past departure: a flight that already took off can
+        // still read "scheduled" until the next sync moves it on, and it must not vanish.
+        mine.filter { $0.flight.stage == .scheduled && ($0.flight.departure ?? .distantFuture) > .now.addingTimeInterval(-12 * 3600) }
             .sorted { ($0.flight.departure ?? .distantFuture) < ($1.flight.departure ?? .distantFuture) }
     }
 
