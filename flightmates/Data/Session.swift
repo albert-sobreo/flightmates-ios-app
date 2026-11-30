@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import Supabase
 
-/// Tracks whether someone is signed in. Email one-time codes for now; Sign in with Apple
-/// comes once there is an Apple Developer account.
+/// Tracks whether someone is signed in. Google (via Supabase OAuth in a system web sheet),
+/// with email one-time codes as a fallback. Sign in with Apple comes with the Apple Developer account.
 @Observable
 final class Session {
     enum State { case loading, signedOut, signedIn(User) }
@@ -19,6 +19,11 @@ final class Session {
                 state = .signedOut
             }
         }
+    }
+
+    /// Opens Google sign-in in an ASWebAuthenticationSession; `authStateChanges` picks up the result.
+    func signInWithGoogle() async throws {
+        _ = try await auth.signInWithOAuth(provider: .google, redirectTo: Backend.authCallback)
     }
 
     func sendCode(to email: String) async throws {

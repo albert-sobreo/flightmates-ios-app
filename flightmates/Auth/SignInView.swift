@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// Welcome + sign in with an emailed 6-digit code. Styled after Onboarding · 1 Welcome.
@@ -7,6 +8,7 @@ struct SignInView: View {
     @State private var email = ""
     @State private var code = ""
     @State private var codeSent = false
+    @State private var usingEmail = false
     @State private var working = false
     @State private var error: String?
 
@@ -24,7 +26,18 @@ struct SignInView: View {
                 Text("Live positions, local times at both ends, and a ping when someone takes off or lands.")
                     .font(.outfit(15)).foregroundStyle(Color(hex: 0xCFC4D1))
 
-                if codeSent {
+                if !usingEmail {
+                    Button { Task { await google() } } label: {
+                        HStack(spacing: 10) {
+                            GoogleMark().frame(width: 20, height: 20)
+                            Text(working ? "Opening Google…" : "Continue with Google")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
+                    .disabled(working)
+                    Button("Use email instead") { usingEmail = true; error = nil }
+                        .font(.outfit(14, .medium)).frame(maxWidth: .infinity, minHeight: 44)
+                } else if codeSent {
                     field("6-digit code", text: $code, keyboard: .numberPad, content: .oneTimeCode)
                     Button(working ? "Checking…" : "Sign in") { Task { await verify() } }
                         .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
@@ -36,6 +49,8 @@ struct SignInView: View {
                     Button(working ? "Sending…" : "Email me a code") { Task { await send() } }
                         .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
                         .disabled(!email.contains("@") || working)
+                    Button("Back to Google sign in") { usingEmail = false; error = nil }
+                        .font(.outfit(14, .medium)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 if let error {
                     Text(error).font(.outfit(13)).foregroundStyle(Palette.accent)
@@ -70,6 +85,18 @@ struct SignInView: View {
             .background(Color.white.opacity(0.12), in: Capsule())
     }
 
+    private func google() async {
+        working = true; defer { working = false }
+        do {
+            try await session.signInWithGoogle()
+            error = nil
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            // The person closed the Google sheet; not an error worth showing.
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     private func send() async {
         working = true; defer { working = false }
         do {
@@ -84,6 +111,28 @@ struct SignInView: View {
             try await session.verify(email: email.trimmingCharacters(in: .whitespaces), code: code)
             error = nil
         } catch { self.error = "That code didn't work. Check the latest email and try again." }
+    }
+}
+
+/// Google's four-color "G", drawn as arcs so no image asset is needed.
+struct GoogleMark: View {
+    var body: some View {
+        Canvas { ctx, s in
+            let w = s.width, lw = w * 0.2, r = (w - lw) / 2
+            let c = CGPoint(x: w / 2, y: w / 2)
+            func arc(_ from: Double, _ to: Double, _ color: Color) {
+                var p = Path()
+                p.addArc(center: c, radius: r, startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
+                ctx.stroke(p, with: .color(color), lineWidth: lw)
+            }
+            arc(-40, 45, Color(hex: 0x4285F4))   // blue, right
+            arc(45, 135, Color(hex: 0x34A853))   // green, bottom
+            arc(135, 215, Color(hex: 0xFBBC05))  // yellow, left
+            arc(215, 320, Color(hex: 0xEA4335))  // red, top
+            ctx.fill(Path(CGRect(x: w / 2, y: w / 2 - lw / 2, width: w / 2 - lw / 2 + lw / 2, height: lw)),
+                     with: .color(Color(hex: 0x4285F4)))
+        }
+        .accessibilityHidden(true)
     }
 }
 
