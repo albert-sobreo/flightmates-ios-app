@@ -11,10 +11,18 @@ struct LiveFlightView: View {
 
     @Environment(FlightStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    // Read so the screen redraws when these settings change.
+    @AppStorage(SettingsKey.speedUnit) private var speedUnit = SpeedUnit.kmh
+    @AppStorage(SettingsKey.globeWhileCruising) private var globeWhileCruising = true
     @Environment(\.colorScheme) private var scheme
     @State private var track: [FlightPosition] = []
     @State private var camera: MapCameraPosition = .automatic
     @State private var cameraSet = false
+    @State private var globe = GlobeControl()
+    @State private var showingTimeline = false
+    /// Open area between the header and the note/panel, in global coordinates; the map
+    /// centres the plane in it rather than on the whole screen.
+    @State private var mapGap: CGRect = .zero
 
     private var tracked: TrackedFlight? { store.mine.first { $0.id == trackedID } }
 
@@ -25,7 +33,16 @@ struct LiveFlightView: View {
             }
             .task(id: flight.id) {
                 while !Task.isCancelled {
-                    if let t = try? await store.positions(for: flight.id) { track = t }
+                    // First load: the whole path. After that: only what is new since the last
+                    // observed point. Predicted points are replaced by the server on every sync,
+                    // so drop ours and take the fresh ones that come with the update.
+                    if let since = track.last(where: { !$0.isPredicted })?.recordedAt {
+                        if let new = try? await store.positions(for: flight.id, after: since) {
+                            track = track.filter { !$0.isPredicted } + new
+                        }
+                    } else if let t = try? await store.positions(for: flight.id) {
+                        track = t
+                    }
                     try? await Task.sleep(for: .seconds(30))
                 }
             }
@@ -43,6 +60,8 @@ struct LiveFlightView: View {
         return ZStack(alignment: .top) {
             hero(flight, live: live)
                 .ignoresSafeArea()
+                // Cross-fade between globe and map when the stage changes.
+                .animation(.easeInOut(duration: 0.7), value: live.showsGlobe)
 
             VStack(spacing: 0) {
                 header(flight, onMap: onMap)
@@ -59,7 +78,9 @@ struct LiveFlightView: View {
                     }
                 }
                 .padding(.top, 14)
-                Spacer()
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { mapGap = $0 }
                 if let note = live.note {
                     noteCard(note, predicted: live.isPredicted && live.showsGlobe)
                         .padding(.bottom, 14)
@@ -71,6 +92,28 @@ struct LiveFlightView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $showingTimeline) {
+            FlightTimelineView(flight: flight, track: track)
+                .toolbar(.hidden, for: .navigationBar)
+        }
+        // Globe gestures: pinch to zoom, press and drag to spin, double tap to reset. Attached
+        // to the whole screen so the header and panel overlays can't swallow them.
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { globe.pinch = $0.magnification }
+                .onEnded { globe.endPinch($0.magnification) },
+            isEnabled: !onMap)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4)
+                // Leave the left edge to the swipe-back gesture.
+                .onChanged { if $0.startLocation.x > 24 { globe.drag = $0.translation } }
+                .onEnded { if $0.startLocation.x > 24 { globe.endDrag($0.translation) } },
+            isEnabled: !onMap)
+        // Double tap: reset the globe, or recentre the map on the plane.
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                if onMap { recenter(live) } else { withAnimation(.snappy) { globe.reset() } }
+            })
     }
 
     @ViewBuilder
@@ -84,13 +127,24 @@ struct LiveFlightView: View {
                 }
                 DottedGlobe(origin: flight.origin.coordinate, originCode: flight.origin.iata,
                             dest: flight.dest.coordinate, destCode: flight.dest.iata,
-                            track: track.map(\.coordinate), plane: live.plane)
+                            track: track.map(\.coordinate), plane: live.plane,
+                            control: globe)
             }
         } else {
-            GroundMap(track: track, plane: live.plane, heading: live.heading,
-                      airport: live.nearDestination ? flight.dest : flight.origin,
-                      span: live.mapSpan, camera: $camera)
-                .onAppear { if !cameraSet { recenter(live); cameraSet = true } }
+            GeometryReader { geo in
+                let frame = geo.frame(in: .global)
+                GroundMap(track: track, plane: live.plane, heading: live.heading,
+                          origin: flight.origin, dest: flight.dest,
+                          span: live.mapSpan, camera: $camera)
+                    // Centre on the visible gap, not behind the header or panel.
+                    .safeAreaPadding(EdgeInsets(
+                        top: mapGap == .zero ? 0 : max(0, mapGap.minY - frame.minY),
+                        leading: 0,
+                        bottom: mapGap == .zero ? 0 : max(0, frame.maxY - mapGap.maxY),
+                        trailing: 0))
+            }
+            .onAppear { if !cameraSet { recenter(live); cameraSet = true } }
+            .onChange(of: mapGap) { recenter(live) }
         }
     }
 
@@ -190,11 +244,15 @@ struct LiveFlightView: View {
             .padding(.horizontal, 4).padding(.top, 2)
 
             HStack(spacing: 0) {
-                stat(live.stat1.0) { Text(live.stat1.1).font(.barlow(24, bold: false)) }
+                stat(live.stat1.0) {
+                    Text(live.stat1.1).font(.barlow(24, bold: false))
+                        .contentTransition(.numericText()).animation(.snappy, value: live.stat1.1)
+                }
                 Rectangle().fill(Palette.bg).frame(width: 1, height: 40)
                 stat(live.stat2.0) {
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(live.stat2.1).font(.barlow(24, bold: false))
+                            .contentTransition(.numericText()).animation(.snappy, value: live.stat2.1)
                         if let u = live.stat2.2 { Text(u).font(.barlow(14, bold: false)).foregroundStyle(Palette.muted) }
                     }
                 }
@@ -204,6 +262,8 @@ struct LiveFlightView: View {
                         .padding(.horizontal, 10).frame(height: 28)
                         .foregroundStyle(live.status.tone.fg)
                         .background(live.status.tone.bg, in: Capsule())
+                        .contentTransition(.interpolate)
+                        .animation(.snappy, value: live.status.text)
                 }
             }
             .padding(.vertical, 12)
@@ -211,6 +271,18 @@ struct LiveFlightView: View {
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
             PhaseStepper(current: live.stepIndex)
+
+            // "Flight timeline" pill, after the design's floating glass button.
+            Button { showingTimeline = true } label: {
+                Label("Flight timeline", systemImage: "list.bullet")
+                    .font(.outfit(13, .semibold)).tracking(2).textCase(.uppercase)
+                    .padding(.horizontal, 24).frame(height: 52)
+                    .foregroundStyle(.white)
+                    .background(Color(hex: 0x0C090C, opacity: 0.72), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
         }
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 4)
@@ -233,13 +305,20 @@ struct LiveFlightView: View {
         return out
     }
 
+    private func zone(_ airport: Airport) -> some View {
+        Text(airport.zoneAbbreviation).font(.outfit(13)).foregroundStyle(Palette.muted)
+    }
+
     private func endColumn(_ flight: Flight, airport: Airport, terminal: String?, time: Date?, footnote: AttributedString?, align: HorizontalAlignment) -> some View {
         VStack(alignment: align, spacing: 2) {
             Text("\(airport.city)\(terminal.map { " · T\($0)" } ?? "")").sectionLabel().lineLimit(1)
             SplitFlap(text: airport.iata, size: .medium).padding(.vertical, 4)
+            // Time zone faces the middle: right of the time on the departure column, left of
+            // it on the arrival column, so the times line up with the screen edges.
             HStack(spacing: 6) {
+                if align == .trailing { zone(airport) }
                 SplitFlap(text: time?.clock(in: airport.timeZone) ?? "--:--")
-                Text(airport.zoneAbbreviation).font(.outfit(13)).foregroundStyle(Palette.muted)
+                if align == .leading { zone(airport) }
             }
             if let footnote {
                 Text(footnote).font(.outfit(12)).foregroundStyle(Palette.muted).lineLimit(1)
@@ -259,6 +338,7 @@ struct LiveFlightView: View {
                 .offset(x: 92 * value - 6)
         }
         .frame(width: 92, height: 12)
+        .animation(.smooth(duration: 0.9), value: value)
         .accessibilityLabel("\(Int(value * 100)) percent of the flight flown")
     }
 
@@ -304,6 +384,7 @@ private struct PhaseStepper: View {
             }
         }
         .frame(height: 56)
+        .animation(.spring(duration: 0.6, bounce: 0.25), value: current)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(current >= 0 ? "Phase: \(labels[current])" : "Not departed yet")
     }
@@ -336,7 +417,7 @@ private struct LiveState {
         track.last(where: { !$0.isPredicted }).map { Int(now.timeIntervalSince($0.recordedAt) / 60) }
     }
 
-    var showsGlobe: Bool { flight.stage == .cruise }
+    var showsGlobe: Bool { flight.stage == .cruise && AppSettings.globeWhileCruising }
     var nearDestination: Bool { flight.stage == .approach || flight.stage == .landed || flight.stage == .diverted }
 
     var progress: Double {
@@ -350,6 +431,8 @@ private struct LiveState {
     }
 
     var plane: CLLocationCoordinate2D {
+        // Landed: sit on the arrival airport, not the last radar fix short of it.
+        if flight.stage == .landed { return flight.dest.coordinate }
         if let p = last { return p.coordinate }
         switch flight.stage {
         case .scheduled, .taxiOut, .cancelled: return flight.origin.coordinate
@@ -409,7 +492,7 @@ private struct LiveState {
             if let m = minutesSinceFix, m >= 8 {
                 return ("Out of coverage · \(m) min", "Showing the predicted position")
             }
-            let speed = last?.groundSpeedKt.map { "\(Int(Double($0) * 1.852)) km/h" }
+            let speed = last?.groundSpeedKt.map { SpeedUnit.current.text(fromKnots: $0) }
             let updated = minutesSinceFix.map { $0 < 1 ? "Updated just now" : "Updated \($0) min ago" }
             return ("Live position", [speed, updated].compactMap { $0 }.joined(separator: " · "))
         case .approach:
@@ -438,7 +521,7 @@ private struct LiveState {
         switch flight.stage {
         case .scheduled, .taxiOut: ("Gate", flight.depGate ?? "—", nil)
         case .cruise:
-            ("Speed", last?.groundSpeedKt.map { (Double($0) * 1.852).formatted(.number.precision(.fractionLength(0))) } ?? "—", "km/h")
+            ("Speed", last?.groundSpeedKt.map { SpeedUnit.current.value(fromKnots: $0).formatted() } ?? "—", SpeedUnit.current.label)
         case .approach: ("Altitude", last?.altitudeFt.map { max($0, 0).formatted() } ?? "—", "ft")
         default:
             if let belt = flight.baggageBelt { ("Bags", "Belt \(belt)", nil) } else { ("Gate", flight.arrGate ?? "—", nil) }

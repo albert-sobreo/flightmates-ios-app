@@ -42,6 +42,9 @@ final class FlightStore {
                 .execute().value
             (mine, friends) = try await (m, f)
             errorMessage = nil
+            #if canImport(ActivityKit) && os(iOS)
+            await FlightLiveActivity.sync(live: liveFlight, upcoming: upcoming)
+            #endif
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -115,6 +118,20 @@ final class FlightStore {
         return response.tracked_flight_id
     }
 
+    /// Stops tracking a flight: deletes my tracked_flights row. The shared flight stays in the
+    /// cache, and the sync stops polling it once nobody tracks it.
+    func remove(_ trackedID: UUID) async {
+        let before = mine
+        mine.removeAll { $0.id == trackedID }
+        do {
+            try await client.from("tracked_flights").delete().eq("id", value: trackedID).execute()
+            errorMessage = nil
+        } catch {
+            mine = before
+            errorMessage = "Couldn't remove the flight: \(error.localizedDescription)"
+        }
+    }
+
     /// Seat and booking reference: private columns only the owner can read.
     func savePrivate(id: UUID, seat: String?, bookingRef: String?) async throws {
         struct Patch: Encodable { let seat: String?; let booking_ref: String? }
@@ -130,6 +147,18 @@ final class FlightStore {
         try await client.from("flight_positions")
             .select(FlightPosition.select)
             .eq("flight_id", value: flightID)
+            .order("recorded_at", ascending: true)
+            .limit(2000)
+            .execute().value
+    }
+
+    /// Only the points recorded after `after` (the last observed point the app has), for the
+    /// live screen's refresh, instead of the whole path every time.
+    func positions(for flightID: UUID, after: Date) async throws -> [FlightPosition] {
+        try await client.from("flight_positions")
+            .select(FlightPosition.select)
+            .eq("flight_id", value: flightID)
+            .gt("recorded_at", value: after.formatted(.iso8601))
             .order("recorded_at", ascending: true)
             .limit(2000)
             .execute().value

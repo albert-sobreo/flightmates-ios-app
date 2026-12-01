@@ -245,3 +245,26 @@ struct ProgressBar: View {
         .accessibilityLabel("\(Int(value * 100)) percent flown")
     }
 }
+
+
+// MARK: - Motion
+
+/// Fades and lifts a view in when it first appears, staggered by `order`.
+struct AppearIn: ViewModifier {
+    let order: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 10)
+            .onAppear {
+                withAnimation(.spring(duration: 0.5, bounce: 0.2).delay(Double(order) * 0.05)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    func appearIn(order: Int) -> some View { modifier(AppearIn(order: order)) }
+}

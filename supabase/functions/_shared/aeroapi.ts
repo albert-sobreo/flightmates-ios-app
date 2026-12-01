@@ -9,6 +9,7 @@ const BASE = "https://aeroapi.flightaware.com/aeroapi";
 const COST = {
   flights: Number(Deno.env.get("AEROAPI_COST_FLIGHTS") ?? "0.005"),
   position: Number(Deno.env.get("AEROAPI_COST_POSITION") ?? "0.01"),
+  track: Number(Deno.env.get("AEROAPI_COST_TRACK") ?? "0.012"),
 };
 const CAP = Number(Deno.env.get("AEROAPI_MONTHLY_CAP") ?? "4.50");
 
@@ -107,6 +108,12 @@ export async function findLegs(db: SupabaseClient, icaoIdent: string | null, iat
 /** Latest position (plus actual off/on) for a specific flight. */
 export function flightPosition(db: SupabaseClient, faFlightId: string) {
   return get<AeroFlightPosition>(db, "position", `/flights/${encodeURIComponent(faFlightId)}/position`);
+}
+
+/** Every position FlightAware has for a flight so far, oldest first. */
+export async function flightTrack(db: SupabaseClient, faFlightId: string) {
+  const body = await get<{ positions: AeroPosition[] }>(db, "track", `/flights/${encodeURIComponent(faFlightId)}/track`);
+  return body.positions ?? [];
 }
 
 /** Pick the flight leg that matches our row (origin, else the closest scheduled departure). */

@@ -46,8 +46,10 @@ struct Flight: Codable, Identifiable, Hashable, Sendable {
     let schedArr: Date?
     let estDep: Date?
     let estArr: Date?
+    let actualOffBlock: Date?
     let actualTakeoff: Date?
     let actualLanding: Date?
+    let actualOnBlock: Date?
     let depTerminal: String?
     let depGate: String?
     let arrTerminal: String?
@@ -64,6 +66,7 @@ struct Flight: Codable, Identifiable, Hashable, Sendable {
         case schedDep = "sched_dep", schedArr = "sched_arr"
         case estDep = "est_dep", estArr = "est_arr"
         case actualTakeoff = "actual_takeoff", actualLanding = "actual_landing"
+        case actualOffBlock = "actual_off_block", actualOnBlock = "actual_on_block"
         case depTerminal = "dep_terminal", depGate = "dep_gate"
         case arrTerminal = "arr_terminal", arrGate = "arr_gate"
         case baggageBelt = "baggage_belt"
@@ -83,7 +86,7 @@ struct Flight: Codable, Identifiable, Hashable, Sendable {
     /// PostgREST select for a flight with both airports.
     static let select = """
         id, flight_number, airline_iata, stage, sched_dep, sched_arr, est_dep, est_arr,
-        actual_takeoff, actual_landing, dep_terminal, dep_gate, arr_terminal, arr_gate,
+        actual_off_block, actual_takeoff, actual_landing, actual_on_block, dep_terminal, dep_gate, arr_terminal, arr_gate,
         baggage_belt, aircraft_type,
         origin:airports!flights_origin_iata_fkey(iata, name, city, tz, lat, lon),
         dest:airports!flights_dest_iata_fkey(iata, name, city, tz, lat, lon)
@@ -167,8 +170,11 @@ extension Flight {
 
 extension Airport {
     /// Short zone name the design shows next to times ("PHT", "JST").
-    var zoneAbbreviation: String {
-        Self.zoneNames[tz] ?? timeZone.abbreviation() ?? ""
+    var zoneAbbreviation: String { Self.zoneName(timeZone) }
+
+    /// Short name for any zone ("PHT"), falling back to the system abbreviation.
+    static func zoneName(_ zone: TimeZone) -> String {
+        zoneNames[zone.identifier] ?? zone.abbreviation() ?? ""
     }
 
     private static let zoneNames: [String: String] = [
@@ -183,20 +189,29 @@ extension Airport {
 extension Date {
     /// "08:40" (24-hour) in an airport's own time zone; the design shows both ends in local time.
     func clock(in tz: TimeZone) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
-        f.timeZone = tz
-        return f.string(from: self)
+        DateFormatters.get("HH:mm", tz).string(from: self)
     }
 
     /// "Sat, Dec 6" in a given zone.
     func dayLabel(in tz: TimeZone) -> String {
+        DateFormatters.get("EEE, MMM d", tz).string(from: self)
+    }
+}
+
+/// DateFormatter is expensive to create and every time tile asks for one, so keep one per
+/// format and zone.
+private enum DateFormatters {
+    private static var cache: [String: DateFormatter] = [:]
+
+    static func get(_ format: String, _ tz: TimeZone) -> DateFormatter {
+        let key = format + "|" + tz.identifier
+        if let f = cache[key] { return f }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEE, MMM d"
+        f.dateFormat = format
         f.timeZone = tz
-        return f.string(from: self)
+        cache[key] = f
+        return f
     }
 }
 

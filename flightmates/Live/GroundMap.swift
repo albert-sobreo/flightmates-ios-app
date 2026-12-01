@@ -1,39 +1,56 @@
 import SwiftUI
 import MapKit
 
-/// Map hero for taxi, approach and landed: a muted Apple map with the track drawn in ink
-/// (dashed where predicted), the plane, and the airport the flight is near.
+/// Map hero for taxi, approach and landed: a muted Apple map with the flight line in yellow
+/// (solid where flown, dashed for the rest of the way to the destination), the plane, and
+/// both airports.
 struct GroundMap: View {
     let track: [FlightPosition]
     let plane: CLLocationCoordinate2D
     let heading: Double
-    let airport: Airport
+    let origin: Airport
+    let dest: Airport
     /// Meters of map shown around the plane.
     let span: CLLocationDistance
     @Binding var camera: MapCameraPosition
 
+    /// Flown: the track so far (or the great circle from the origin when there is no track
+    /// yet), ending at the plane.
+    private var flown: [CLLocationCoordinate2D] {
+        let points = track.map(\.coordinate)
+        if points.isEmpty { return GreatCircle.points(from: origin.coordinate, to: plane, steps: 48) }
+        // The recorded track starts at the first radar fix after takeoff; join it to the airport.
+        return [origin.coordinate] + points + [plane]
+    }
+
+    /// Still to fly: the great circle from the plane to the destination.
+    private var ahead: [CLLocationCoordinate2D] {
+        GreatCircle.points(from: plane, to: dest.coordinate, steps: 48)
+    }
+
     var body: some View {
         Map(position: $camera, interactionModes: [.pan, .zoom, .rotate]) {
-            let observed = track.filter { !$0.isPredicted }.map(\.coordinate)
-            if observed.count > 1 {
-                MapPolyline(coordinates: observed)
-                    .stroke(Palette.ink, style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+            // Dark casing under the yellow so it reads on the light map.
+            MapPolyline(coordinates: flown)
+                .stroke(Palette.hero.opacity(0.55), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: flown)
+                .stroke(Palette.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: ahead)
+                .stroke(Palette.hero.opacity(0.45), style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: [6, 7]))
+            MapPolyline(coordinates: ahead)
+                .stroke(Palette.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 7]))
+            ForEach([origin, dest], id: \.iata) { airport in
+                Annotation(airport.iata, coordinate: airport.coordinate, anchor: .center) {
+                    Circle().fill(Palette.card).stroke(Palette.ink, lineWidth: 2.4).frame(width: 10, height: 10)
+                }
+                .annotationTitles(.hidden)
             }
-            let predicted = track.drop { !$0.isPredicted }.map(\.coordinate)
-            if predicted.count > 1 {
-                MapPolyline(coordinates: predicted)
-                    .stroke(Palette.ink, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, dash: [3, 5]))
-            }
-            Annotation(airport.iata, coordinate: CLLocationCoordinate2D(latitude: airport.lat, longitude: airport.lon), anchor: .center) {
-                Circle().fill(Palette.card).stroke(Palette.ink, lineWidth: 2.4).frame(width: 10, height: 10)
-            }
-            .annotationTitles(.hidden)
             Annotation("Plane", coordinate: plane, anchor: .center) {
                 ZStack {
-                    Circle().fill(Palette.ink.opacity(0.08)).frame(width: 44, height: 44)
+                    Circle().fill(Palette.accent.opacity(0.18)).frame(width: 44, height: 44)
                     PlaneShape()
-                        .fill(Palette.ink)
-                        .stroke(Palette.card, lineWidth: 1.2)
+                        .fill(Palette.accent)
+                        .stroke(Palette.hero, lineWidth: 1.2)
                         .frame(width: 28, height: 28)
                         .rotationEffect(.degrees(heading))
                 }

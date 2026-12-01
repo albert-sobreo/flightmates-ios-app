@@ -8,10 +8,23 @@ struct FlightsView: View {
     @Environment(Session.self) private var session
     @State private var addingFlight = false
     @State private var opened: OpenedFlight?
+    @State private var removing: TrackedFlight?
+    @State private var showingSettings = false
 
-    private struct OpenedFlight: Identifiable { let id: UUID }
+    private struct OpenedFlight: Identifiable, Hashable { let id: UUID }
 
     var body: some View {
+        // A navigation stack (with its bar hidden) so a flight pushes in and swipes back
+        // from the left edge.
+        NavigationStack {
+            home
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(item: $opened) { LiveFlightView(trackedID: $0.id) }
+                .navigationDestination(isPresented: $showingSettings) { SettingsView() }
+        }
+    }
+
+    private var home: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 hero
@@ -34,6 +47,7 @@ struct FlightsView: View {
                             ForEach(upcoming) { t in
                                 Button { opened = OpenedFlight(id: t.id) } label: { FlightRow(tracked: t) }
                                     .buttonStyle(.plain)
+                                    .contextMenu { removeMenuItem(t) }
                             }
                         }
                     }
@@ -42,6 +56,7 @@ struct FlightsView: View {
                             ForEach(store.past.prefix(10)) { t in
                                 Button { opened = OpenedFlight(id: t.id) } label: { FlightRow(tracked: t, past: true) }
                                     .buttonStyle(.plain)
+                                    .contextMenu { removeMenuItem(t) }
                             }
                         }
                     }
@@ -56,6 +71,9 @@ struct FlightsView: View {
         .background(Palette.bg)
         .ignoresSafeArea(.container, edges: .top)
         .refreshable { await store.refresh() }
+        // Rows slide in and out as flights are added, removed or change section.
+        .animation(.snappy, value: store.mine.map(\.id))
+        .animation(.snappy, value: store.mine.map(\.flight.stage))
         .task {
             // Refresh now, then every minute while the screen is up, so stages and times move
             // without a pull to refresh (the server syncs live flights every few minutes).
@@ -66,10 +84,23 @@ struct FlightsView: View {
         }
         .overlay(alignment: .bottom) { trackButton }
         .sheet(isPresented: $addingFlight) { AddFlightView() }
-        .fullScreenCover(item: $opened) { LiveFlightView(trackedID: $0.id) }
+        .confirmationDialog(
+            removing.map { "Remove \($0.flight.displayNumber) \($0.flight.origin.iata) → \($0.flight.dest.iata)?" } ?? "",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible,
+            presenting: removing
+        ) { t in
+            Button("Remove flight", role: .destructive) { Task { await store.remove(t.id) } }
+        } message: { _ in
+            Text("It leaves your flights and friends stop seeing it. You can add it again later.")
+        }
     }
 
     private var heroFlight: TrackedFlight? { store.liveFlight ?? store.upcoming.first }
+
+    private func removeMenuItem(_ t: TrackedFlight) -> some View {
+        Button("Remove flight", systemImage: "trash", role: .destructive) { removing = t }
+    }
 
     private func count(_ n: Int) -> String { n == 1 ? "1 flight" : "\(n) flights" }
 
@@ -81,9 +112,11 @@ struct FlightsView: View {
             if let live = store.liveFlight {
                 Button { opened = OpenedFlight(id: live.id) } label: { HeroFlight(tracked: live, live: true) }
                     .buttonStyle(.plain)
+                    .contextMenu { removeMenuItem(live) }
             } else if let next = store.upcoming.first {
                 Button { opened = OpenedFlight(id: next.id) } label: { HeroFlight(tracked: next, live: false) }
                     .buttonStyle(.plain)
+                    .contextMenu { removeMenuItem(next) }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("No flights yet").font(.barlow(30)).textCase(.uppercase)
@@ -110,9 +143,7 @@ struct FlightsView: View {
                 }
             }
             Spacer()
-            Menu {
-                Button("Sign out", role: .destructive) { Task { await session.signOut() } }
-            } label: {
+            Button { showingSettings = true } label: {
                 Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))
                     .frame(width: 44, height: 44)
             }

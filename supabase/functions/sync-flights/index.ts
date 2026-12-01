@@ -3,7 +3,7 @@
 // appends positions and timeline events. Spending is capped in api_usage.
 // Push alerts / Live Activity updates come later (they need an Apple Developer account).
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
-import { BudgetExceeded, findLegs, flightPosition, pickLeg } from "../_shared/aeroapi.ts";
+import { BudgetExceeded, findLegs, flightPosition, flightTrack, pickLeg } from "../_shared/aeroapi.ts";
 import { applyAero, applyPosition, type Fix, type FlightRow, plan, predict } from "../_shared/logic.ts";
 
 const MAX_CALLS = 8;   // per run; AeroAPI Personal allows 10/minute
@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
   const { data: rows, error } = await db.from("flights")
     .select(`id, flight_number, callsign, fa_flight_id, stage, sched_dep, sched_arr, est_dep, est_arr,
              actual_off_block, actual_takeoff, actual_landing, actual_on_block,
-             dep_terminal, dep_gate, arr_terminal, arr_gate, baggage_belt, last_position_at,
+             dep_terminal, dep_gate, arr_terminal, arr_gate, baggage_belt, last_position_at, track_filled,
              origin_iata, dest_iata, service_date,
              origin:airports!flights_origin_iata_fkey(lat, lon),
              dest:airports!flights_dest_iata_fkey(lat, lon),
@@ -48,6 +48,31 @@ Deno.serve(async (req) => {
           timestamp: new Date(lp.timestamp).toISOString(), predicted: lp.update_type === "P",
         } : null;
         ({ patch, events } = applyPosition(f, fix, p.actual_off, p.actual_on));
+        // First time we see it airborne: fetch the whole flown track once, so the app can draw
+        // the real path instead of a straight line from the origin. Later points come from
+        // the regular position polls.
+        const row = f as FlightRow & { track_filled?: boolean };
+        if (!row.track_filled && (p.actual_off || fix)) {
+          try {
+            const { data: first } = await db.from("flight_positions").select("recorded_at").eq("flight_id", f.id)
+              .eq("source", "observed").order("recorded_at").limit(1).maybeSingle();
+            const before = first ? Date.parse(first.recorded_at) : Infinity;
+            const past = (await flightTrack(db, f.fa_flight_id!))
+              .filter((q) => q.update_type !== "P" && Date.parse(q.timestamp) < before);
+            for (let i = 0; i < past.length; i += 500) {
+              const { error: tErr } = await db.from("flight_positions").insert(past.slice(i, i + 500).map((q) => ({
+                flight_id: f.id, recorded_at: new Date(q.timestamp).toISOString(), lat: q.latitude, lon: q.longitude,
+                altitude_ft: Math.round((q.altitude ?? 0) * 100), ground_speed_kt: Math.round(q.groundspeed ?? 0),
+                track_deg: q.heading == null ? null : Math.round(q.heading), source: "observed",
+              })));
+              if (tErr) throw tErr;
+            }
+            patch.track_filled = true;
+          } catch (e) {
+            if (e instanceof BudgetExceeded) throw e;
+            errors.push(`${f.flight_number} track: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         if (fix) {
           const stale = now - Date.parse(fix.timestamp) > 3 * 60_000;
           const point = stale && !p.actual_on ? predict(fix, now) : fix;

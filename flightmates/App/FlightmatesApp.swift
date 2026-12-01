@@ -4,6 +4,7 @@ import SwiftUI
 struct FlightmatesApp: App {
     @State private var session = Session()
     @State private var store = FlightStore()
+    @AppStorage(SettingsKey.appearance) private var appearance = Appearance.system
 
     init() {
         Typeface.registerBundledFonts()
@@ -14,6 +15,7 @@ struct FlightmatesApp: App {
             RootView()
                 .environment(session)
                 .environment(store)
+                .preferredColorScheme(appearance.scheme)
                 .task { await session.start() }
         }
     }

@@ -6,7 +6,7 @@
 // Looks the flight up on FlightAware (route, schedule, terminals), finds or creates the shared
 // flights row (service role), then adds the user's tracked_flights row.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
-import { type AeroFlight, BudgetExceeded, findLegs } from "../_shared/aeroapi.ts";
+import { type AeroFlight, BudgetExceeded, findLegs, flightTrack } from "../_shared/aeroapi.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -59,6 +59,8 @@ Deno.serve(async (req) => {
       if (e instanceof BudgetExceeded) return json({ error: "flight lookups are paused until next month" }, 429);
       return json({ error: `FlightAware lookup failed: ${e instanceof Error ? e.message : e}` }, 502);
     }
+    console.log(JSON.stringify({ ident: flightNumber, serviceDate, found: legs.map((l) => ({
+      ident: l.ident, o: l.origin?.code_iata, d: l.destination?.code_iata, out: l.scheduled_out, off: l.scheduled_off, tz: l.origin?.timezone })) }));
     // Keep legs whose scheduled departure falls on service_date in the origin's local time.
     const onDate = legs.filter((l) => {
       const t = l.scheduled_out ?? l.scheduled_off;
@@ -76,7 +78,8 @@ Deno.serve(async (req) => {
       // route and scheduled time; the sync fills in the rest once FlightAware has it.
       const o = wantOrigin, d = b.dest_iata?.toUpperCase();
       if (!o || !d || !b.sched_dep || isNaN(Date.parse(b.sched_dep))) {
-        return json({ error: `couldn't find ${flightNumber} on ${serviceDate}; send origin_iata, dest_iata and sched_dep to add it manually`, needs_manual: true }, 404);
+        return json({ error: `couldn't find ${flightNumber} on ${serviceDate}; send origin_iata, dest_iata and sched_dep to add it manually`, needs_manual: true,
+          nearby: legs.map((l) => ({ origin: l.origin?.code_iata, dest: l.destination?.code_iata, sched_dep: l.scheduled_out ?? l.scheduled_off })) }, 404);
       }
       const { data: aps } = await admin.from("airports").select("iata").in("iata", [o, d]);
       if ((aps ?? []).length !== 2 || o === d) return json({ error: "unknown or identical airports" }, 400);
@@ -111,10 +114,40 @@ Deno.serve(async (req) => {
         dep_terminal: leg.terminal_origin, dep_gate: leg.gate_origin,
         arr_terminal: leg.terminal_destination, arr_gate: leg.gate_destination,
         aircraft_type: leg.aircraft_type, aircraft_reg: leg.registration,
+        // Start at the right stage so the app shows it live straight away.
+        stage: leg.cancelled ? "cancelled"
+          : (leg.actual_on || leg.actual_in) ? (leg.diverted ? "diverted" : "landed")
+          : leg.actual_off ? "cruise"
+          : leg.actual_out ? "taxi_out" : "scheduled",
+        actual_off_block: iso(leg.actual_out), actual_takeoff: iso(leg.actual_off),
+        actual_landing: iso(leg.actual_on), actual_on_block: iso(leg.actual_in),
         next_sync_at: new Date().toISOString(),
       }, { onConflict: "flight_number,service_date" }).select("id").single();
       if (error) return json({ error: error.message }, 500);
       flight = created;
+
+      // Already in the air: fetch the flown path now, so the plane and its line show up as
+      // soon as the flight is added instead of after the next sync.
+      if (leg.actual_off && !leg.actual_on && !leg.cancelled) {
+        try {
+          const past = (await flightTrack(admin, leg.fa_flight_id)).filter((q) => q.update_type !== "P");
+          for (let i = 0; i < past.length; i += 500) {
+            const { error: pErr } = await admin.from("flight_positions").insert(past.slice(i, i + 500).map((q) => ({
+              flight_id: created.id, recorded_at: new Date(q.timestamp).toISOString(), lat: q.latitude, lon: q.longitude,
+              altitude_ft: Math.round((q.altitude ?? 0) * 100), ground_speed_kt: Math.round(q.groundspeed ?? 0),
+              track_deg: q.heading == null ? null : Math.round(q.heading), source: "observed",
+            })));
+            if (pErr) throw pErr;
+          }
+          const last = past[past.length - 1];
+          await admin.from("flights").update({
+            track_filled: true, ...(last ? { last_position_at: new Date(last.timestamp).toISOString() } : {}),
+          }).eq("id", created.id);
+        } catch (e) {
+          // Not fatal: the sync fetches the path on its next run.
+          console.log(`track backfill failed for ${flightNumber}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
     }
   }
 

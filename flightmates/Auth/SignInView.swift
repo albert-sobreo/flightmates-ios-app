@@ -24,10 +24,25 @@ struct SignInView: View {
                 Text("Live positions, local times at both ends, and a ping when someone takes off or lands.")
                     .font(.outfit(15)).foregroundStyle(Color(hex: 0xCFC4D1))
 
+                Button { Task { await google() } } label: {
+                    HStack(spacing: 10) {
+                        Image("GoogleLogo").resizable().scaledToFit().frame(width: 20, height: 20)
+                        Text("Continue with Google")
+                    }
+                }
+                .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
+                .disabled(working)
+
+                HStack(spacing: 10) {
+                    Rectangle().fill(Color.white.opacity(0.18)).frame(height: 1)
+                    Text("or with email").font(.outfit(12, .medium)).foregroundStyle(Color(hex: 0xCFC4D1)).fixedSize()
+                    Rectangle().fill(Color.white.opacity(0.18)).frame(height: 1)
+                }
+
                 field("you@example.com", text: $email, keyboard: .emailAddress, content: .emailAddress)
                 secureField(creating ? "Choose a password (8+ characters)" : "Password")
                 Button(primaryTitle) { Task { await submit() } }
-                    .buttonStyle(PillButtonStyle(background: .white, foreground: Color(hex: 0x0C090C)))
+                    .buttonStyle(PillButtonStyle(background: Color.white.opacity(0.16), foreground: .white))
                     .disabled(!email.contains("@") || password.count < (creating ? 8 : 1) || working)
                 Button(creating ? "I already have an account" : "New here? Create an account") {
                     creating.toggle(); error = nil
@@ -82,6 +97,20 @@ struct SignInView: View {
             .padding(.horizontal, 18)
             .frame(minHeight: 54)
             .background(Color.white.opacity(0.12), in: Capsule())
+    }
+
+    private func google() async {
+        working = true; defer { working = false }
+        do {
+            try await session.signInWithGoogle()
+            error = nil
+        } catch {
+            // Closing the sheet is not an error worth showing.
+            let text = "\(error)"
+            if !text.localizedCaseInsensitiveContains("cancel") {
+                self.error = "Google sign-in didn't finish: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func submit() async {

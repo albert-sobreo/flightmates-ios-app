@@ -30,6 +30,14 @@ final class Session {
         _ = try await auth.signUp(email: email, password: password)
     }
 
+    /// Google through Supabase's own OAuth flow, in a system web sheet. No Google SDK and no
+    /// URL scheme needed: the sheet hands the callback straight back. Supabase must allow the
+    /// redirect `flightmates://login-callback` (Auth › URL Configuration).
+    func signInWithGoogle() async throws {
+        _ = try await auth.signInWithOAuth(provider: .google,
+                                           redirectTo: URL(string: "flightmates://login-callback"))
+    }
+
     func signOut() async {
         try? await auth.signOut()
     }

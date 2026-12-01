@@ -94,7 +94,7 @@ struct AddFlightView: View {
                 if cleanNumber.isEmpty {
                     Text("5J 5054").font(.barlow(40, bold: false)).foregroundStyle(Palette.muted.opacity(0.5))
                 } else {
-                    SplitFlap(text: spacedFlightNumber(cleanNumber), size: .large)
+                    SplitFlap(text: spacedFlightNumber(cleanNumber), size: .large, quick: true)
                 }
                 Caret().opacity(numberFocused ? 1 : 0)
             }
